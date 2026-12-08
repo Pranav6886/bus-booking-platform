@@ -1,0 +1,70 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+venv/
+.venv/
+env/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# React / Node
+node_modules/
+dist/
+build/
+.next/
+
+# IDE
+.vscode/*
+!.vscode/extensions.json
+
+# macOS
+.DS_Store
+
+# Logs
+*.log
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated files
+uploads/
+generated_tickets/
+*.zip
+
+# Local backups
+*.backup
+*.bak
+*.old
+
+# Development archives
+*.zip
+
+# Local test output
+backend/*load_test_results.txt
+
+# Development notes containing demo credentials
+README.txt
+backend/README.txt
+
+# Local backup and debug files
+*.backup
+*.bak
+*.old
+*.debug-backup
+*.before-*
+
+# Development notes and archives
+README.txt
+backend/README.txt
+*.zip
+
+# Local test output
+backend/*load_test_results.txt
