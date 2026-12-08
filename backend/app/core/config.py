@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     DEBUG: bool = True
     API_V1_PREFIX: str = "/api/v1"
+    FRONTEND_URL: str = "http://localhost:5173"
 
     DB_HOST: str = "127.0.0.1"
     DB_PORT: int = 3306
