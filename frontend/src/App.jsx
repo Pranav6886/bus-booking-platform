@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import {
   Search, BusFront, ShieldCheck, Ticket, Armchair,
   MapPin, CalendarDays, ArrowLeftRight, ArrowLeft,
-  User, Lock, CreditCard, CheckCircle, LogOut
+  User, CreditCard, CheckCircle, LogOut
 } from "lucide-react";
 import api from "./services/api";
+import Portal from "./Portal";
 import "./index.css";
 
 export default function App() {
@@ -12,23 +13,26 @@ export default function App() {
   const [destination, setDestination] = useState("");
   const [travelDate, setTravelDate] = useState("");
   const [results, setResults] = useState([]);
+  const [hasSearched, setHasSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => localStorage.getItem("access_token") ? "Signed in" : null);
+  const [accountType, setAccountType] = useState(() => localStorage.getItem("account_type") || "CUSTOMER");
   const [authMode, setAuthMode] = useState("login");
+  const [authRole, setAuthRole] = useState("CUSTOMER");
   const [authOpen, setAuthOpen] = useState(false);
+  const [authNotice, setAuthNotice] = useState("");
   const [auth, setAuth] = useState({
     first_name: "", last_name: "", email: "", password: ""
   });
 
-  const [step, setStep] = useState("search");
+  const [step, setStep] = useState(() => ["OPERATOR", "ADMIN"].includes(localStorage.getItem("account_type")) ? "portal" : "search");
   const [selectedTrip, setSelectedTrip] = useState(null);
   const [stops, setStops] = useState([]);
   const [boarding, setBoarding] = useState("");
   const [dropping, setDropping] = useState("");
   const [seats, setSeats] = useState([]);
-  const [activeFloor, setActiveFloor] = useState(null);
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [locks, setLocks] = useState([]);
   const [passengers, setPassengers] = useState([]);
@@ -36,9 +40,17 @@ export default function App() {
   const [payment, setPayment] = useState(null);
   const [busy, setBusy] = useState(false);
 
+  const [minTravelDate] = useState(() => {
+    const today = new Date();
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  });
+
   useEffect(() => {
     function handleSessionExpired() {
       setUser(null);
+      localStorage.removeItem("account_type");
+      setAccountType("CUSTOMER");
+      setStep("search");
       setAuthMode("login");
       setAuthOpen(true);
       setError("Your session has expired. Please log in again.");
@@ -58,9 +70,6 @@ export default function App() {
   const busConfig = `${selectedTrip?.bus_type || ""} ${selectedTrip?.layout_type || ""}`.toUpperCase();
   const isSleeper = busConfig.includes("SLEEPER");
   const floorNumbers = [...new Set(seats.map(s => Number(s.floor_number)))].sort((a,b) => a-b);
-  const currentFloor = floorNumbers.includes(Number(activeFloor)) ? Number(activeFloor) : floorNumbers[0];
-  const layoutText = String(selectedTrip?.layout_type || "").replace(/\\s/g, "");
-  const leftSideCount = layoutText.includes("2+1") ? 1 : 2;
 
   function showError(message) {
     setError(typeof message === "string" ? message : "Something went wrong.");
@@ -70,6 +79,7 @@ export default function App() {
     event.preventDefault();
     setError("");
     setResults([]);
+    setHasSearched(true);
 
     if (!source.trim() || !destination.trim() || !travelDate) {
       return showError("Enter source, destination and travel date.");
@@ -99,9 +109,21 @@ export default function App() {
     setError("");
 
     try {
-      let response;
-
+      const credentials = { email: auth.email, password: auth.password };
       if (authMode === "register") {
+        if (authRole === "OPERATOR") {
+          await api.post("/operators/register", {
+            ...credentials,
+            first_name: auth.first_name,
+            last_name: auth.last_name,
+            company_name: auth.company_name,
+            legal_name: auth.legal_name || null,
+            registration_number: auth.registration_number || null,
+          });
+          setAuthMode("login");
+          setAuthNotice("Your operator application was submitted. You can sign in after an administrator approves the company.");
+          return;
+        }
         await api.post("/auth/register", {
           first_name: auth.first_name,
           last_name: auth.last_name,
@@ -110,15 +132,17 @@ export default function App() {
         });
       }
 
-      response = await api.post("/auth/login", {
-        email: auth.email,
-        password: auth.password,
-      });
+      const loginPath = authRole === "ADMIN" ? "/auth/admin/login" : authRole === "OPERATOR" ? "/auth/operator/login" : "/auth/login";
+      const response = await api.post(loginPath, credentials);
 
       localStorage.setItem("access_token", response.data.access_token);
+      localStorage.setItem("account_type", authRole);
+      setAccountType(authRole);
       setUser(auth.email);
       setAuthOpen(false);
       setAuth({ first_name: "", last_name: "", email: "", password: "" });
+      setAuthNotice("");
+      setStep(authRole === "CUSTOMER" ? (step === "seats" ? "seats" : "search") : "portal");
       setError("");
     } catch (err) {
       showError(err.response?.data?.detail || err.message);
@@ -129,7 +153,10 @@ export default function App() {
 
   function logout() {
     localStorage.removeItem("access_token");
+    localStorage.removeItem("account_type");
     setUser(null);
+    setAccountType("CUSTOMER");
+    setStep("search");
   }
 
   async function openTrip(trip) {
@@ -349,6 +376,22 @@ export default function App() {
     setPayment(null);
   }
 
+  async function goBack() {
+    if (step === "stops") return backToSearch();
+    if (step === "seats") return setStep("stops");
+    if (step === "passengers") {
+      setBusy(true);
+      for (const item of locks) {
+        try { await api.delete(`/bookings/seat-locks/${item.lock_token}`); } catch { /* Temporary locks expire automatically. */ }
+      }
+      setLocks([]);
+      setPassengers([]);
+      await refreshSeats();
+      setBusy(false);
+      return setStep("seats");
+    }
+  }
+
   const selectedBoarding = stops.find(s => s.trip_stop_id === Number(boarding));
   const selectedDropping = stops.find(s => s.trip_stop_id === Number(dropping));
 
@@ -358,46 +401,54 @@ export default function App() {
         <a className="brand" href="/" onClick={backToSearch}>
           <span className="brand-icon"><BusFront /></span>GoBus
         </a>
-        <nav>
+        <nav aria-label="Main navigation">
           <a href="#home" onClick={backToSearch}>Home</a>
           <a href="#results" onClick={backToSearch}>Find Buses</a>
           <a href="#features">Why GoBus</a>
           {user ? (
-            <button className="nav-action" onClick={logout}><LogOut size={15}/> Logout</button>
+            <><span className="signed-in-label">{accountType === "ADMIN" ? "Admin" : accountType === "OPERATOR" ? "Operator" : "My account"}</span>{accountType === "CUSTOMER" && <button className="nav-action" onClick={() => setStep("customer-portal")}><Ticket size={15}/> My bookings</button>}<button className="nav-action" onClick={logout}><LogOut size={15}/> Logout</button></>
           ) : (
-            <button className="nav-action" onClick={() => { window.alert("Login button click detected!"); setAuthOpen(true); }}>Login / Register</button>
+            <button className="nav-action" onClick={() => setAuthOpen(true)}><User size={15}/> Login / Register</button>
           )}
         </nav>
       </header>
 
       {authOpen && (
-        <div className="modal-backdrop">
-          <form className="modal-card" onSubmit={authenticate}>
-            <button type="button" className="modal-close" onClick={() => setAuthOpen(false)}>×</button>
+        <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setAuthOpen(false); }}>
+          <form className="modal-card" onSubmit={authenticate} role="dialog" aria-modal="true" aria-labelledby="auth-title">
+            <button type="button" className="modal-close" aria-label="Close sign in" onClick={() => setAuthOpen(false)}>×</button>
             <span className="eyebrow">GOBUS ACCOUNT</span>
-            <h2>{authMode === "login" ? "Welcome back" : "Create your account"}</h2>
-            <p className="form-subtitle">Sign in to reserve your seats.</p>
+            <h2 id="auth-title">{authMode === "login" ? "Welcome back" : "Create your account"}</h2>
+            <p className="form-subtitle">{authMode === "login" ? "Choose your account type to sign in." : "Create a passenger account or apply as an operator."}</p>
+            <div className="auth-role-tabs" role="group" aria-label="Account type">
+              {["CUSTOMER", "OPERATOR", "ADMIN"].map(role => <button type="button" key={role} className={authRole === role ? "active" : ""} onClick={() => { setAuthRole(role); setAuthMode("login"); setAuthNotice(""); setError(""); }}>{role === "CUSTOMER" ? "Passenger" : role === "OPERATOR" ? "Operator" : "Admin"}</button>)}
+            </div>
+            {authNotice && <div className="portal-alert success">{authNotice}</div>}
             {error && <div className="message" role="alert">{error}</div>}
 
             {authMode === "register" && <>
-              <input className="form-input" placeholder="First name" required value={auth.first_name} onChange={e => setAuth({...auth, first_name: e.target.value})}/>
-              <input className="form-input" placeholder="Last name" required value={auth.last_name} onChange={e => setAuth({...auth, last_name: e.target.value})}/>
+              <input className="form-input" autoComplete="given-name" placeholder="First name" required value={auth.first_name} onChange={e => setAuth({...auth, first_name: e.target.value})}/>
+              <input className="form-input" autoComplete="family-name" placeholder="Last name" required value={auth.last_name} onChange={e => setAuth({...auth, last_name: e.target.value})}/>
+              {authRole === "OPERATOR" && <>
+                <input className="form-input" placeholder="Company name" required value={auth.company_name || ""} onChange={e => setAuth({...auth, company_name: e.target.value})}/>
+                <input className="form-input" placeholder="Legal name (optional)" value={auth.legal_name || ""} onChange={e => setAuth({...auth, legal_name: e.target.value})}/>
+                <input className="form-input" placeholder="Business registration number (optional)" value={auth.registration_number || ""} onChange={e => setAuth({...auth, registration_number: e.target.value})}/>
+              </>}
             </>}
 
-            <input className="form-input" type="email" placeholder="Email address" required value={auth.email} onChange={e => setAuth({...auth, email: e.target.value})}/>
-            <input className="form-input" type="password" placeholder="Password" required value={auth.password} onChange={e => setAuth({...auth, password: e.target.value})}/>
+            <input className="form-input" autoComplete="email" type="email" placeholder="Email address" required value={auth.email} onChange={e => setAuth({...auth, email: e.target.value})}/>
+            <input className="form-input" autoComplete={authMode === "login" ? "current-password" : "new-password"} type="password" minLength={authMode === "register" ? 8 : 1} placeholder="Password" required value={auth.password} onChange={e => setAuth({...auth, password: e.target.value})}/>
             <button className="primary-wide" disabled={busy}>{busy ? "Please wait..." : authMode === "login" ? "Login" : "Register"}</button>
             <p className="switch-auth">
-              {authMode === "login" ? "New to GoBus?" : "Already registered?"}
-              <button type="button" onClick={() => setAuthMode(authMode === "login" ? "register" : "login")}>
-                {authMode === "login" ? " Create account" : " Login"}
-              </button>
+              {authRole === "ADMIN" ? "Administrator accounts are provisioned by the platform." : <>{authMode === "login" ? "New to GoBus?" : "Already registered?"}<button type="button" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setAuthNotice(""); setError(""); }}>{authMode === "login" ? " Create account" : " Login"}</button></>}
             </p>
           </form>
         </div>
       )}
 
       <main>
+        {step === "portal" && <Portal role={accountType} onLogout={logout}/>}
+        {step === "customer-portal" && <CustomerBookings onBack={() => setStep("search")}/>}
         {step === "search" && (
           <>
             <section className="hero" id="home">
@@ -414,14 +465,14 @@ export default function App() {
                     <span><MapPin size={17}/> FROM</span>
                     <input value={source} onChange={e => setSource(e.target.value)} placeholder="Enter source city" required/>
                   </label>
-                  <button className="swap-button" type="button" onClick={() => {setSource(destination);setDestination(source);}}><ArrowLeftRight size={19}/></button>
+                  <button className="swap-button" type="button" aria-label="Swap source and destination" onClick={() => {setSource(destination);setDestination(source);}}><ArrowLeftRight size={17}/></button>
                   <label className="field">
                     <span><MapPin size={17}/> TO</span>
                     <input value={destination} onChange={e => setDestination(e.target.value)} placeholder="Enter destination city" required/>
                   </label>
                   <label className="field date-field">
                     <span><CalendarDays size={17}/> JOURNEY DATE</span>
-                    <input type="date" value={travelDate} min={new Date().toLocaleDateString("en-CA")} onChange={e => setTravelDate(e.target.value)} required/>
+                    <input type="date" value={travelDate} min={minTravelDate} onChange={e => setTravelDate(e.target.value)} required/>
                   </label>
                   <button className="search-button" disabled={loading}><Search size={19}/>{loading ? "Searching..." : "Search Buses"}</button>
                 </div>
@@ -431,20 +482,23 @@ export default function App() {
             <section className="results-section" id="results">
               <div className="section-heading">
                 <div><span className="eyebrow">YOUR NEXT ADVENTURE</span><h2>Available journeys</h2></div>
-                <span className="result-count">{results.length} buses found</span>
+                <span className="result-count">{hasSearched && !loading ? `${results.length} ${results.length === 1 ? "bus" : "buses"} found` : "Search your next journey"}</span>
               </div>
               {error && <div className="message">{error}</div>}
-              <div className="bus-list">
+              {loading && <div className="empty-state" role="status"><strong>Finding your ride…</strong><p>Checking available buses for your route.</p></div>}
+              {!loading && hasSearched && results.length === 0 && !error && <div className="empty-state"><strong>No buses found for this journey</strong><p>Try another date or check the city names.</p></div>}
+              {!loading && !hasSearched && <div className="empty-state"><strong>Ready when you are</strong><p>Choose your cities and travel date above to see available buses.</p></div>}
+              {!loading && <div className="bus-list">
                 {results.map(bus => (
                   <article className="bus-card" key={bus.trip_id}>
-                    <div><h3>{bus.operator_name}</h3><p>{bus.bus_name} · {bus.bus_type}</p><p>{bus.route_name}</p></div>
+                    <div className="bus-operator"><h3>{bus.operator_name}</h3><p>{bus.bus_name} · {bus.bus_type}</p><p>{bus.route_name}</p></div>
                     <div className="bus-time"><strong>{new Date(bus.departure_datetime).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</strong><span>{bus.source_city}</span></div>
                     <div className="bus-time"><strong>{new Date(bus.arrival_datetime).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</strong><span>{bus.destination_city}</span></div>
                     <div className="bus-price"><strong>₹{Number(bus.fare_amount).toLocaleString("en-IN")}</strong><span>{bus.total_seats} seats</span></div>
-                    <button className="view-button" disabled={busy} onClick={() => openTrip(bus)}>View seats</button>
+                    <button className="view-button" disabled={busy} onClick={() => openTrip(bus)}>View seats <ArrowLeftRight size={14}/></button>
                   </article>
                 ))}
-              </div>
+              </div>}
             </section>
 
             <section className="features" id="features">
@@ -458,11 +512,20 @@ export default function App() {
           </>
         )}
 
-        {step !== "search" && (
+        {!["search", "portal", "customer-portal"].includes(step) && (
           <section className="booking-page">
-            <button className="back-button" onClick={() => step === "stops" ? backToSearch() : setStep(step === "seats" ? "stops" : step === "passengers" ? "seats" : "passengers")}>
-              <ArrowLeft size={17}/> Back
-            </button>
+            {step !== "payment" && step !== "confirmed" && <button className="back-button" disabled={busy} onClick={goBack}>
+              <ArrowLeft size={16}/> Back
+            </button>}
+
+            {!["payment", "confirmed"].includes(step) && <div className="booking-progress" aria-label="Booking progress">
+              {["stops", "seats", "passengers"].map((item, index) => {
+                const activeIndex = ["stops", "seats", "passengers"].indexOf(step);
+                return <div key={item} className={`progress-item ${index === activeIndex ? "active" : index < activeIndex ? "complete" : ""}`}>
+                  <span className="progress-dot">{index < activeIndex ? "✓" : index + 1}</span>{["Stops", "Seats", "Passengers"][index]}
+                </div>;
+              })}
+            </div>}
 
             <div className="booking-heading">
               <span className="eyebrow">COMPLETE YOUR JOURNEY</span>
@@ -655,4 +718,55 @@ export default function App() {
       <footer>© 2026 GoBus · Your journey starts here.</footer>
     </div>
   );
+}
+
+function CustomerBookings({ onBack }) {
+  const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function load() {
+    setLoading(true); setError("");
+    try { const response = await api.get("/bookings/mine"); setBookings(response.data); }
+    catch (err) { setError(err.response?.data?.detail || err.message || "Unable to load bookings."); }
+    finally { setLoading(false); }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function cancelSegment(bookingId, segmentId) {
+    if (!window.confirm("Cancel this passenger's journey segment? Refunds are simulated and follow the operator's cancellation policy.")) return;
+    setBusy(segmentId); setError(""); setNotice("");
+    try {
+      const response = await api.post(`/cancellations/bookings/${bookingId}/segments/${segmentId}`, { reason: "Customer requested cancellation" });
+      setNotice(`Cancellation requested. Estimated refund: ₹${Number(response.data.estimated_refund).toLocaleString("en-IN")}.`);
+      await load();
+    } catch (err) { setError(err.response?.data?.detail || err.message || "Cancellation failed."); }
+    finally { setBusy(null); }
+  }
+
+  async function download(bookingId, reference) {
+    setBusy(bookingId); setError("");
+    try {
+      const response = await api.get(`/bookings/${bookingId}/ticket`, { responseType: "blob" });
+      const url = URL.createObjectURL(response.data); const link = document.createElement("a");
+      link.href = url; link.download = `ticket_${reference}.pdf`; document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+    } catch (err) { setError(err.response?.data?.detail || "Ticket download failed."); }
+    finally { setBusy(null); }
+  }
+
+  return <section className="booking-page customer-bookings">
+    <button className="back-button" onClick={onBack}><ArrowLeft size={16}/> Back to search</button>
+    <div className="booking-heading"><span className="eyebrow">YOUR ACCOUNT</span><h1>My bookings</h1><p>View your tickets, journey details and cancellation status.</p></div>
+    {error && <div className="message" role="alert">{error}</div>}{notice && <div className="portal-alert success">{notice}</div>}
+    {loading ? <div className="empty-state">Loading your bookings…</div> : !bookings.length ? <div className="empty-state"><strong>No bookings yet</strong><p>Your upcoming trips will appear here after you book.</p><button className="view-button" onClick={onBack}>Find a bus</button></div> : <div className="customer-booking-list">{bookings.map(item => <article className="customer-booking-card" key={item.id}>
+      <div className="customer-booking-top"><div><span className="eyebrow">BOOKING REFERENCE</span><h2>{item.booking_reference}</h2></div><span className={`status-badge ${String(item.status).toLowerCase()}`}>{item.status}</span></div>
+      <div className="customer-booking-route"><div><small>FROM</small><b>{item.source_city}</b></div><ArrowLeftRight size={16}/><div><small>TO</small><b>{item.destination_city}</b></div><div className="customer-booking-time"><small>DEPARTURE</small><b>{new Date(item.departure_datetime).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</b></div></div>
+      <p className="customer-booking-meta">{item.operator_name} · {item.bus_name} · Total ₹{Number(item.total_fare).toLocaleString("en-IN")}</p>
+      <div className="customer-segments">{item.segments.map(segment => <div className="customer-segment" key={segment.id}><span>{segment.passenger_name} · Seat {segment.seat_number} · {segment.status}</span>{item.status === "CONFIRMED" && segment.status === "CONFIRMED" && <button className="portal-danger" disabled={busy === segment.id} onClick={() => cancelSegment(item.id, segment.id)}>{busy === segment.id ? "Please wait…" : "Cancel seat"}</button>}</div>)}</div>
+      {item.status === "CONFIRMED" && <button className="secondary-wide" disabled={busy === item.id} onClick={() => download(item.id, item.booking_reference)}>{busy === item.id ? "Preparing ticket…" : "Download ticket"}</button>}
+    </article>)}</div>}
+  </section>;
 }

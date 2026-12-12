@@ -35,7 +35,7 @@ def create_booking(db: Session, data, customer_id: int):
         if not trip:
             raise HTTPException(status_code=404, detail="Trip not found")
 
-        if trip.status != "SCHEDULED":
+        if trip.status not in {"SCHEDULED", "ACTIVE"}:
             raise HTTPException(
                 status_code=400,
                 detail="This trip is not available for booking"

@@ -14,6 +14,8 @@ class BusCreateRequest(BaseModel):
     bus_type: BusType
     layout_type: LayoutType
     total_seats: int = Field(gt=0, le=100)
+    seats_per_row: Literal[3, 4] = 4
+    decks: Literal[1, 2] = 1
 
     @field_validator("bus_name", "registration_number")
     @classmethod

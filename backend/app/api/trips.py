@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_customer
+from app.core.permissions import require_operator_permission
 from app.db.session import get_db
 from app.models.user import User
 from app.models.trip import Trip
@@ -17,6 +18,8 @@ from app.schemas.trips import (
     SeatLockRequest,
     SeatLockResponse,
     TripSearchResult,
+    OperatorTripCreateRequest,
+    OperatorTripStatusRequest,
 )
 
 from app.services.trip_service import (
@@ -24,9 +27,39 @@ from app.services.trip_service import (
     list_seats,
     release_seat_lock,
     search_trips,
+    create_operator_trip,
+    list_operator_trips,
+    update_operator_trip_status,
 )
 
 router = APIRouter(tags=["Trip Search and Seat Availability"])
+
+
+@router.get("/operator/trips")
+def get_operator_trips(
+    access: dict = Depends(require_operator_permission("TRIP_VIEW")),
+    db: Session = Depends(get_db),
+):
+    return list_operator_trips(db, access["operator_id"])
+
+
+@router.post("/operator/trips", status_code=status.HTTP_201_CREATED)
+def schedule_operator_trip(
+    data: OperatorTripCreateRequest,
+    access: dict = Depends(require_operator_permission("TRIP_CREATE")),
+    db: Session = Depends(get_db),
+):
+    return create_operator_trip(db, access["operator_id"], data)
+
+
+@router.patch("/operator/trips/{trip_id}/status")
+def change_operator_trip_status(
+    trip_id: int,
+    data: OperatorTripStatusRequest,
+    access: dict = Depends(require_operator_permission("TRIP_STATUS_UPDATE")),
+    db: Session = Depends(get_db),
+):
+    return update_operator_trip_status(db, access["operator_id"], trip_id, data.status)
 
 
 @router.get("/trips/search", response_model=list[TripSearchResult])

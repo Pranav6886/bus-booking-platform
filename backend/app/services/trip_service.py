@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -38,8 +38,10 @@ def search_trips(db: Session, source_city: str, destination_city: str, travel_da
         .where(
             Trip.service_date == travel_date,
             Trip.status.in_(["SCHEDULED", "ACTIVE"]),
+            Trip.departure_datetime > datetime.utcnow(),
             Route.status == "ACTIVE",
             Bus.status == "ACTIVE",
+            Operator.status == "APPROVED",
             board_stop.city.ilike(source_city.strip()),
             drop_stop.city.ilike(destination_city.strip()),
             board_ts.stop_sequence < drop_ts.stop_sequence,
@@ -68,6 +70,135 @@ def search_trips(db: Session, source_city: str, destination_city: str, travel_da
             "currency": fare.currency,
         })
     return results
+
+
+def _naive_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def list_operator_trips(db: Session, operator_id: int):
+    rows = db.execute(
+        select(Trip, Route.route_name, Bus.bus_name)
+        .join(Route, Route.id == Trip.route_id)
+        .join(Bus, Bus.id == Trip.bus_id)
+        .where(Trip.operator_id == operator_id)
+        .order_by(Trip.departure_datetime.desc())
+    ).all()
+    return [{
+        "id": trip.id,
+        "route_id": trip.route_id,
+        "route_name": route_name,
+        "bus_id": trip.bus_id,
+        "bus_name": bus_name,
+        "service_date": trip.service_date,
+        "departure_datetime": trip.departure_datetime,
+        "arrival_datetime": trip.arrival_datetime,
+        "status": trip.status,
+    } for trip, route_name, bus_name in rows]
+
+
+def create_operator_trip(db: Session, operator_id: int, data):
+    """Create a bookable schedule and materialize its stop and seat inventory."""
+    from app.models import Bus, BusSeat, Route, RouteFare, RouteStop, TripSeatInventory
+
+    departure = _naive_utc(data.departure_datetime)
+    arrival = _naive_utc(data.arrival_datetime)
+    now = datetime.utcnow()
+    if departure <= now:
+        raise HTTPException(400, "Departure must be in the future")
+    if arrival <= departure:
+        raise HTTPException(400, "Arrival must be after departure")
+
+    route = db.scalar(select(Route).where(
+        Route.id == data.route_id,
+        Route.operator_id == operator_id,
+        Route.status == "ACTIVE",
+    ))
+    if route is None:
+        raise HTTPException(400, "Select an active route owned by your operator account")
+    bus = db.scalar(select(Bus).where(
+        Bus.id == data.bus_id,
+        Bus.operator_id == operator_id,
+        Bus.status == "ACTIVE",
+    ))
+    if bus is None:
+        raise HTTPException(400, "Select an active bus owned by your operator account")
+
+    route_stops = list(db.scalars(
+        select(RouteStop)
+        .where(RouteStop.route_id == route.id, RouteStop.operator_id == operator_id)
+        .order_by(RouteStop.stop_sequence)
+    ))
+    if len(route_stops) < 2:
+        raise HTTPException(400, "The active route must have at least two stops")
+
+    fares = list(db.scalars(select(RouteFare).where(RouteFare.route_id == route.id)))
+    configured_pairs = {(fare.boarding_route_stop_id, fare.dropping_route_stop_id) for fare in fares}
+    missing_pairs = [
+        (board.id, drop.id)
+        for board_index, board in enumerate(route_stops)
+        for drop in route_stops[board_index + 1:]
+        if (board.id, drop.id) not in configured_pairs
+    ]
+    if missing_pairs:
+        raise HTTPException(400, "Configure a fare for every forward stop pair before scheduling this trip")
+
+    bus_seats = list(db.scalars(select(BusSeat).where(
+        BusSeat.bus_id == bus.id,
+        BusSeat.is_active.is_(True),
+    ).order_by(BusSeat.floor_number, BusSeat.row_number, BusSeat.column_number)))
+    if len(bus_seats) != bus.total_seats:
+        raise HTTPException(409, "The bus seating layout does not match its configured seat count")
+
+    trip = Trip(
+        operator_id=operator_id,
+        route_id=route.id,
+        bus_id=bus.id,
+        service_date=departure.date(),
+        departure_datetime=departure,
+        arrival_datetime=arrival,
+        status="SCHEDULED",
+    )
+    try:
+        db.add(trip)
+        db.flush()
+        trip_stops = []
+        for index, route_stop in enumerate(route_stops):
+            trip_stops.append(TripStop(
+                trip_id=trip.id,
+                route_id=route.id,
+                route_stop_id=route_stop.id,
+                stop_sequence=route_stop.stop_sequence,
+                departure_datetime=departure if index == 0 else None,
+                arrival_datetime=arrival if index == len(route_stops) - 1 else None,
+            ))
+        db.add_all(trip_stops)
+        db.add_all([
+            TripSeatInventory(trip_id=trip.id, bus_id=bus.id, bus_seat_id=seat.id)
+            for seat in bus_seats
+        ])
+        db.commit()
+        db.refresh(trip)
+        return trip
+    except Exception:
+        db.rollback()
+        raise
+
+
+def update_operator_trip_status(db: Session, operator_id: int, trip_id: int, new_status: str):
+    trip = db.scalar(select(Trip).where(Trip.id == trip_id, Trip.operator_id == operator_id))
+    if trip is None:
+        raise HTTPException(404, "Trip not found")
+    if trip.status in {"COMPLETED", "CANCELLED"}:
+        raise HTTPException(409, f"A {trip.status.lower()} trip cannot be changed")
+    if new_status == "ACTIVE" and trip.departure_datetime <= datetime.utcnow():
+        raise HTTPException(400, "A trip can only be activated before it departs")
+    trip.status = new_status
+    db.commit()
+    db.refresh(trip)
+    return trip
 
 
 def _segment_sequences(db: Session, trip_id: int, boarding_id: int, dropping_id: int):

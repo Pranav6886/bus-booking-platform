@@ -1,6 +1,31 @@
 from datetime import date, datetime
 from decimal import Decimal
-from pydantic import BaseModel, Field
+from typing import Literal
+from pydantic import BaseModel, Field, field_validator
+
+
+class OperatorTripCreateRequest(BaseModel):
+    route_id: int = Field(gt=0)
+    bus_id: int = Field(gt=0)
+    departure_datetime: datetime
+    arrival_datetime: datetime
+
+    @field_validator("arrival_datetime")
+    @classmethod
+    def arrival_must_follow_departure(cls, value: datetime, info):
+        departure = info.data.get("departure_datetime")
+        if departure is not None and value <= departure:
+            raise ValueError("Arrival must be after departure")
+        return value
+
+
+class OperatorTripStatusRequest(BaseModel):
+    status: Literal["ACTIVE", "CANCELLED"]
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, value):
+        return value.upper() if isinstance(value, str) else value
 
 
 class TripSearchResult(BaseModel):
