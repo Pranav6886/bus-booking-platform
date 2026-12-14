@@ -7,6 +7,7 @@ import {
 import api from "./services/api";
 import Portal from "./Portal";
 import "./index.css";
+import "./seat-layout.css";
 
 function formatDuration(start, end) {
   const totalMinutes = Math.max(0, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 60000));
@@ -84,8 +85,7 @@ export default function App() {
   }, []);
 
 
-  const busConfig = `${selectedTrip?.bus_type || ""} ${selectedTrip?.layout_type || ""}`.toUpperCase();
-  const isSleeper = busConfig.includes("SLEEPER");
+  const isSleeper = selectedTrip?.layout_type === "SLEEPER";
   const floorNumbers = [...new Set(seats.map(s => Number(s.floor_number)))].sort((a,b) => a-b);
 
   function showError(message) {
@@ -696,6 +696,7 @@ export default function App() {
                                   type="button"
                                   disabled={!seat.is_available}
                                   onClick={() => toggleSeat(seat)}
+                                  style={{ gridColumn: Number(seat.column_number) > 2 ? Number(seat.column_number) + 1 : Number(seat.column_number) }}
                                   className={`seat seater-chair ${chosen ? "chosen" : seat.is_available ? "available" : String(seat.availability_status || "BOOKED").toLowerCase()}`}
                                   title={`${seat.seat_number} · ${seat.seat_type}`}
                                 >

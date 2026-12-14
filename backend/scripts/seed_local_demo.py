@@ -136,6 +136,26 @@ def ensure_bus_seats(db, bus: Bus) -> list[BusSeat]:
         seats = list(db.scalars(select(BusSeat).where(
             BusSeat.bus_id == bus.id, BusSeat.is_active.is_(True)
         ).order_by(BusSeat.floor_number, BusSeat.row_number, BusSeat.column_number)))
+    if bus.layout_type == "SLEEPER" and len(seats) == bus.total_seats:
+        # Put half the berths on each deck and arrange them six across like the
+        # reference layout. Use temporary unique positions to avoid collisions
+        # with the old one-floor seat coordinates during updates.
+        lower_count = (len(seats) + 1) // 2
+        for index, seat in enumerate(seats):
+            seat.seat_number = f"TMP{seat.id}"
+            seat.floor_number = 99
+            seat.row_number = 1000 + index
+            seat.column_number = 1
+        db.flush()
+        for index, seat in enumerate(seats):
+            on_lower = index < lower_count
+            deck_index = index if on_lower else index - lower_count
+            seat.floor_number = 1 if on_lower else 2
+            seat.row_number = deck_index // 6 + 1
+            seat.column_number = deck_index % 6 + 1
+            seat.seat_number = f"{deck_index + 1}{'L' if on_lower else 'U'}"
+            seat.seat_type = "SLEEPER"
+        db.flush()
     # Keep inventory aligned with configured capacity if old demo data contains
     # extra inactive/legacy seat rows.
     return seats[:bus.total_seats]
