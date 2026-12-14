@@ -17,9 +17,13 @@ function formatDuration(start, end) {
 }
 
 export default function App() {
-  const [source, setSource] = useState("");
-  const [destination, setDestination] = useState("");
-  const [travelDate, setTravelDate] = useState("");
+  const [source, setSource] = useState("Mumbai");
+  const [destination, setDestination] = useState("Pune");
+  const [travelDate, setTravelDate] = useState(() => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+  });
   const [passengerCount, setPassengerCount] = useState(1);
   const [results, setResults] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
@@ -504,7 +508,7 @@ export default function App() {
               </div>
               <form className="search-card" onSubmit={searchBuses}>
                 <h2>Where would you like to go?</h2>
-                <p className="form-subtitle">Find the perfect bus for your journey.</p>
+                <p className="form-subtitle">Compare daily Mumbai to Pune demo trips, or search for another route.</p>
                 <div className="search-fields">
                   <label className="field">
                     <span><MapPin size={17}/> FROM</span>

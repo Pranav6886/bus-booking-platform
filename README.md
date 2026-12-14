@@ -58,6 +58,18 @@ npm run dev -- --host 127.0.0.1
 
 The local API URL is configured with `VITE_API_BASE_URL` in `frontend/.env.local`. The default is `http://127.0.0.1:8000/api/v1`.
 
+### 3. Local comparison trips
+
+The local database may have no upcoming schedules. Add a safe, repeatable set of demo trips for all approved operators and active buses on the shared Mumbai–Lonavala–Pune corridor:
+
+```bash
+cd backend
+PYTHONPATH=. .venv/bin/python scripts/seed_local_demo.py --dry-run
+PYTHONPATH=. .venv/bin/python scripts/seed_local_demo.py --apply
+```
+
+The seeder adds the next 14 days of trips and gives each operator a slightly different Mumbai–Pune fare. It does not delete existing records. The search form opens with Mumbai, Pune, and tomorrow selected as a ready-to-try example.
+
 ## Account types
 
 - **Passenger:** Register or book as a guest. Search supports passenger counts and intermediate stops; customers can view history, download tickets, cancel eligible bookings, and see simulated refund status.
