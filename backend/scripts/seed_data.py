@@ -257,10 +257,18 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="Read-only plan; makes no changes")
     parser.add_argument("--apply", action="store_true", help="Apply additive enterprise data")
     parser.add_argument("--days", type=int, default=DAYS)
+    parser.add_argument("--operators", type=int, default=TARGET_OPERATORS,
+                        help="Number of synthetic demo operators to provision (1–100)")
+    parser.add_argument("--buses-per-operator", type=int, default=BUSES_PER_OPERATOR,
+                        help="Synthetic demo buses per operator (1–50)")
     parser.add_argument("--start-date", type=date.fromisoformat, default=date.today() + timedelta(days=1))
     args = parser.parse_args()
     if args.days < 1 or args.days > 90:
         parser.error("--days must be between 1 and 90")
+    if args.operators < 1 or args.operators > TARGET_OPERATORS:
+        parser.error(f"--operators must be between 1 and {TARGET_OPERATORS}")
+    if args.buses_per_operator < 1 or args.buses_per_operator > BUSES_PER_OPERATOR:
+        parser.error(f"--buses-per-operator must be between 1 and {BUSES_PER_OPERATOR}")
     if args.dry_run == args.apply:
         parser.error("Choose exactly one: --dry-run or --apply")
 
@@ -271,14 +279,14 @@ def main():
         current_trips = db.query(Trip).count()
         if args.dry_run:
             print("ENTERPRISE SEED PLAN (READ ONLY — no inserts or updates)")
-            print(f"Operators target:          {TARGET_OPERATORS} (currently {current_operators})")
-            print(f"Demo buses target:         {TARGET_OPERATORS * BUSES_PER_OPERATOR:,} (current total buses incl. non-demo: {current_buses:,})")
-            print(f"Routes target:             {TARGET_OPERATORS * 3:,}")
+            print(f"Operators target:          {args.operators} (currently {current_operators})")
+            print(f"Demo buses target:         {args.operators * args.buses_per_operator:,} (current total buses incl. non-demo: {current_buses:,})")
+            print(f"Routes target:             {args.operators * 3:,}")
             print(f"Cities:                    {len(CITIES)}")
             print(f"Service dates:             {args.start_date} through {args.start_date + timedelta(days=args.days - 1)} ({args.days} days)")
-            print(f"Maximum new daily trips:   {TARGET_OPERATORS * BUSES_PER_OPERATOR:,}")
-            print(f"Maximum new trips:         {TARGET_OPERATORS * BUSES_PER_OPERATOR * args.days:,}")
-            print(f"Approx. seat inventory:    {TARGET_OPERATORS * BUSES_PER_OPERATOR * args.days * 38:,} (about 38 seats/bus average)")
+            print(f"Maximum new daily trips:   {args.operators * args.buses_per_operator:,}")
+            print(f"Maximum new trips:         {args.operators * args.buses_per_operator * args.days:,}")
+            print(f"Approx. seat inventory:    {args.operators * args.buses_per_operator * args.days * 38:,} (about 38 seats/bus average)")
             print(f"Existing trips:            {current_trips:,} (will be preserved and reused by bus/date)")
             print("Run with --apply only after reviewing this plan and backing up MySQL.")
             return
@@ -308,7 +316,8 @@ def main():
         # 3. Operators and 3 routes/operator.
         operator_rows = []
         routes_by_operator = {}
-        for op_index, (company_name, slug) in enumerate(COMPANIES):
+        selected_companies = COMPANIES[:args.operators]
+        for op_index, (company_name, slug) in enumerate(selected_companies):
             operator, created = get_or_create_operator(db, company_name, slug, owner_role, admin)
             counts["operators"] += int(created)
             operator_rows.append((op_index, operator, slug))
@@ -364,9 +373,9 @@ def main():
             )))
             existing_demo.sort(key=lambda b: int(re.search(r"(\d+)$", b.registration_number).group(1)))
             # Keep pre-existing demo buses; never alter unrelated operator-owned buses.
-            needed = max(0, BUSES_PER_OPERATOR - len(existing_demo))
+            needed = max(0, args.buses_per_operator - len(existing_demo))
             for n in range(needed):
-                serial = op_index * BUSES_PER_OPERATOR + len(existing_demo) + 1
+                serial = op_index * args.buses_per_operator + len(existing_demo) + 1
                 layout_cycle = (serial + op_index) % 10
                 layout = "SLEEPER" if layout_cycle in (1, 3, 6, 8) else ("SEMI_SLEEPER" if layout_cycle in (4, 9) else "SEATER")
                 total_seats = 36 if layout == "SLEEPER" else 40
