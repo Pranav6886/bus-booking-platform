@@ -101,4 +101,4 @@ Payments and refunds are simulated. No real payment details are collected and no
 
 ## Deployment
 
-Cloud deployment is deferred until local setup, migrations, and role-based workflows are verified. The frontend can later be hosted on Vercel; the FastAPI service and MySQL database require separate AWS hosting and environment configuration. Never commit local `.env` files, database passwords, or JWT secrets.
+Deployment files and the Vercel/AWS setup steps are in [`deployment/README.md`](deployment/README.md). Vercel hosts the Vite frontend; AWS ECS Express Mode hosts the FastAPI container and RDS provides MySQL. AWS account authentication and billable cloud resources are required before a public URL can be created. Never commit local `.env` files, database passwords, or JWT secrets.
