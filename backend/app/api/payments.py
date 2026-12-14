@@ -1,5 +1,6 @@
 
 from datetime import datetime
+import hashlib
 from uuid import uuid4
 from typing import Literal
 
@@ -8,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.api.auth import get_current_customer
+from app.api.auth import get_optional_customer
 from app.models.user import User
 from app.models.payment import Payment
 from app.models.booking import Booking
@@ -20,6 +21,7 @@ router = APIRouter(prefix="/payments", tags=["Payments"])
 
 class MockPaymentRequest(BaseModel):
     outcome: Literal["SUCCESS", "FAILED"]
+    guest_access_token: str | None = None
 
 
 @router.post("/mock/{payment_id}")
@@ -27,7 +29,7 @@ def process_mock_payment(
     payment_id: int,
     data: MockPaymentRequest,
     db: Session = Depends(get_db),
-    customer: User = Depends(get_current_customer),
+    customer: User | None = Depends(get_optional_customer),
 ):
     try:
         payment = (
@@ -40,18 +42,18 @@ def process_mock_payment(
         if not payment:
             raise HTTPException(404, "Payment not found")
 
-        booking = (
-            db.query(Booking)
-            .filter(
-                Booking.id == payment.booking_id,
-                Booking.customer_id == customer.id,
-            )
-            .with_for_update()
-            .first()
-        )
+        booking = db.query(Booking).filter(Booking.id == payment.booking_id).with_for_update().first()
 
         if not booking:
             raise HTTPException(404, "Booking not found")
+
+        if booking.customer_id is not None:
+            if customer is None or booking.customer_id != customer.id:
+                raise HTTPException(404, "Booking not found")
+        else:
+            token_hash = hashlib.sha256((data.guest_access_token or "").encode()).hexdigest()
+            if not data.guest_access_token or booking.guest_access_token_hash != token_hash:
+                raise HTTPException(404, "Booking not found")
 
         if payment.status != "CREATED" or booking.status != "PENDING":
             raise HTTPException(409, "Payment already processed")

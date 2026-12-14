@@ -1,4 +1,5 @@
 from datetime import datetime
+import hashlib
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException
@@ -15,18 +16,20 @@ from app.models.seat_allocation import SeatAllocation
 from app.models.trip import Trip
 
 
-def cancel_booking_segment(db, booking_id, segment_id, customer_id, reason=None):
+def cancel_booking_segment(db, booking_id, segment_id, customer_id=None, reason=None, guest_access_token=None):
     try:
         # 1. Find the customer's booking
-        booking = (
-            db.query(Booking)
-            .filter(
-                Booking.id == booking_id,
-                Booking.customer_id == customer_id,
+        booking_query = db.query(Booking).filter(Booking.id == booking_id)
+        if customer_id is not None:
+            booking_query = booking_query.filter(Booking.customer_id == customer_id)
+        elif guest_access_token:
+            booking_query = booking_query.filter(
+                Booking.customer_id.is_(None),
+                Booking.guest_access_token_hash == hashlib.sha256(guest_access_token.encode()).hexdigest(),
             )
-            .with_for_update()
-            .first()
-        )
+        else:
+            raise HTTPException(401, "Sign in or provide your guest booking access token")
+        booking = booking_query.with_for_update().first()
 
         if not booking:
             raise HTTPException(404, "Booking not found")
@@ -242,6 +245,7 @@ def cancel_booking_segment(db, booking_id, segment_id, customer_id, reason=None)
             "cancellation_charge": str(charge),
             "estimated_refund": str(refund_amount),
             "cancellation_status": cancellation.status,
+            "booking_status": booking.status,
             "refund_status": (
                 "PENDING" if refund_amount > 0 else "NOT_APPLICABLE"
             ),

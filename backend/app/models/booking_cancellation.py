@@ -62,7 +62,7 @@ class BookingCancellation(Base):
             name="ck_cancellation_processed_timestamp",
         ),
         CheckConstraint(
-            "booking_segment_id > 0 AND initiated_by > 0",
+            "booking_segment_id > 0 AND (initiated_by IS NULL OR initiated_by > 0)",
             name="ck_cancellation_positive_ids",
         ),
         Index(
@@ -89,7 +89,7 @@ class BookingCancellation(Base):
 
     initiated_by: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
 
     original_fare: Mapped[Decimal] = mapped_column(

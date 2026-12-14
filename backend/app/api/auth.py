@@ -6,6 +6,7 @@ from fastapi import (
     status,
 )
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import (
@@ -21,6 +22,7 @@ from app.schemas.auth import (
     OperatorProfileResponse,
     LoginRequest,
     TokenResponse,
+    CustomerProfileUpdateRequest,
 )
 from app.services.auth_service import (
     authenticate_customer,
@@ -205,6 +207,27 @@ def get_current_customer(
     return current_user
 
 
+def get_optional_customer(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    if credentials is None:
+        return None
+    payload = decode_access_token(credentials.credentials)
+    if payload is None:
+        raise HTTPException(401, "Invalid or expired token", headers={"WWW-Authenticate": "Bearer"})
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(401, "Invalid token subject")
+    user = db.get(User, user_id)
+    if user is None or user.status != "ACTIVE":
+        raise HTTPException(401, "Account is unavailable")
+    if user.account_type != "CUSTOMER":
+        raise HTTPException(403, "Customer account required")
+    return user
+
+
 # GET CURRENT APPROVED OPERATOR
 
 def get_current_operator(
@@ -287,6 +310,26 @@ def get_my_profile(
     current_customer: User = Depends(get_current_customer),
 ):
     return current_customer
+
+
+@router.patch("/me", response_model=CustomerRegisterResponse)
+def update_my_profile(
+    data: CustomerProfileUpdateRequest,
+    current_customer: User = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+):
+    changes = data.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(400, "Provide at least one profile field to update")
+    for field, value in changes.items():
+        setattr(current_customer, field, value)
+    try:
+        db.commit()
+        db.refresh(current_customer)
+        return current_customer
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "That phone number is already connected to another account")
 
 
 # OPERATOR PROFILE

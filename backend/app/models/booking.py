@@ -30,6 +30,10 @@ class Booking(Base):
             "trip_id",
             name="uq_booking_id_trip_id",
         ),
+        UniqueConstraint(
+            "guest_access_token_hash",
+            name="uq_booking_guest_access_token_hash",
+        ),
         
         CheckConstraint(
             "status IN ('PENDING', 'CONFIRMED', 'CANCELLED', 'COMPLETED', 'FAILED')",
@@ -40,7 +44,8 @@ class Booking(Base):
             name="ck_booking_total_fare",
         ),
         CheckConstraint(
-            "customer_id > 0 AND trip_id > 0",
+            "trip_id > 0 AND (customer_id IS NULL OR customer_id > 0) "
+            "AND (customer_id IS NOT NULL OR guest_email IS NOT NULL)",
             name="ck_booking_positive_ids",
         ),
         CheckConstraint(
@@ -71,8 +76,14 @@ class Booking(Base):
 
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
+
+    guest_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    guest_mobile_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+    guest_access_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     trip_id: Mapped[int] = mapped_column(
         ForeignKey("trips.id", ondelete="RESTRICT"),

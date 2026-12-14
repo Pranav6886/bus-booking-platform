@@ -87,6 +87,20 @@ def update_route_status(db: Session, route: Route, new_status: str) -> Route:
         ):
             raise ValueError("First and last route stops must match route cities")
 
+        configured_fares = set(db.execute(
+            select(RouteFare.boarding_route_stop_id, RouteFare.dropping_route_stop_id)
+            .where(RouteFare.route_id == route.id)
+        ).all())
+        missing_fares = [
+            (board.id, drop.id)
+            for board_index, board in enumerate(stops)
+            for drop in stops[board_index + 1:]
+            if board.is_boarding_allowed and drop.is_dropping_allowed
+            and (board.id, drop.id) not in configured_fares
+        ]
+        if missing_fares:
+            raise ValueError("Configure a fare for every allowed forward stop pair before activating the route")
+
     route.status = new_status
     db.commit()
     db.refresh(route)
@@ -247,6 +261,43 @@ def create_route_fare(
     except IntegrityError:
         db.rollback()
         raise ValueError("This fare combination already exists")
+
+
+def update_route_fare(db: Session, operator_id: int, route_id: int, fare_id: int, data) -> RouteFare:
+    route = get_route(db, operator_id, route_id)
+    if route.status != "DRAFT":
+        raise ValueError("Only draft routes can have their fares modified")
+    fare = db.scalar(select(RouteFare).where(RouteFare.id == fare_id, RouteFare.route_id == route_id))
+    if fare is None:
+        raise ValueError("Route fare not found")
+    boarding = db.scalar(select(RouteStop).where(
+        RouteStop.id == data.boarding_route_stop_id, RouteStop.route_id == route_id,
+        RouteStop.operator_id == operator_id,
+    ))
+    dropping = db.scalar(select(RouteStop).where(
+        RouteStop.id == data.dropping_route_stop_id, RouteStop.route_id == route_id,
+        RouteStop.operator_id == operator_id,
+    ))
+    if boarding is None or dropping is None:
+        raise ValueError("Invalid boarding or dropping stop")
+    if boarding.stop_sequence >= dropping.stop_sequence:
+        raise ValueError("Boarding stop must come before dropping stop")
+    if not boarding.is_boarding_allowed or not dropping.is_dropping_allowed:
+        raise ValueError("The selected stop pair is not allowed")
+    duplicate = db.scalar(select(RouteFare.id).where(
+        RouteFare.route_id == route_id,
+        RouteFare.boarding_route_stop_id == boarding.id,
+        RouteFare.dropping_route_stop_id == dropping.id,
+        RouteFare.id != fare.id,
+    ))
+    if duplicate is not None:
+        raise ValueError("This fare combination already exists")
+    fare.boarding_route_stop_id = boarding.id
+    fare.dropping_route_stop_id = dropping.id
+    fare.fare_amount = Decimal(data.fare_amount)
+    db.commit()
+    db.refresh(fare)
+    return fare
 
 
 def list_route_fares(db: Session, operator_id: int, route_id: int):

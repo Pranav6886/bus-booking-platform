@@ -8,10 +8,19 @@ import api from "./services/api";
 import Portal from "./Portal";
 import "./index.css";
 
+function formatDuration(start, end) {
+  const totalMinutes = Math.max(0, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 60000));
+  if (!Number.isFinite(totalMinutes) || totalMinutes === 0) return "";
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return hours ? `${hours}h${minutes ? ` ${minutes}m` : ""}` : `${minutes}m`;
+}
+
 export default function App() {
   const [source, setSource] = useState("");
   const [destination, setDestination] = useState("");
   const [travelDate, setTravelDate] = useState("");
+  const [passengerCount, setPassengerCount] = useState(1);
   const [results, setResults] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -38,6 +47,10 @@ export default function App() {
   const [passengers, setPassengers] = useState([]);
   const [booking, setBooking] = useState(null);
   const [payment, setPayment] = useState(null);
+  const [guestContact, setGuestContact] = useState({ email: "", mobile_number: "" });
+  const [guestAccessToken, setGuestAccessToken] = useState(null);
+  const [cancelledSegments, setCancelledSegments] = useState([]);
+  const [bookingNotice, setBookingNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
   const [minTravelDate] = useState(() => {
@@ -92,6 +105,7 @@ export default function App() {
           source_city: source.trim(),
           destination_city: destination.trim(),
           travel_date: travelDate,
+          passenger_count: passengerCount,
         },
       });
       setResults(response.data);
@@ -226,8 +240,8 @@ export default function App() {
       if (current.some(s => s.bus_seat_id === seat.bus_seat_id)) {
         return current.filter(s => s.bus_seat_id !== seat.bus_seat_id);
       }
-      if (current.length >= 6) {
-        showError("Maximum six seats per booking.");
+      if (current.length >= passengerCount) {
+        showError(`You selected ${passengerCount} passenger(s). Change the passenger count to add more seats.`);
         return current;
       }
       return [...current, seat];
@@ -236,12 +250,7 @@ export default function App() {
   }
 
   async function continueToPassengers() {
-    if (!selectedSeats.length) return showError("Select at least one seat.");
-
-    if (!localStorage.getItem("access_token")) {
-      setAuthOpen(true);
-      return showError("Please log in before locking seats.");
-    }
+    if (selectedSeats.length !== passengerCount) return showError(`Select exactly ${passengerCount} seat(s) for this booking.`);
 
     setBusy(true);
     setError("");
@@ -309,7 +318,7 @@ export default function App() {
     setError("");
 
     try {
-      const response = await api.post("/bookings", {
+      const payload = {
         trip_id: selectedTrip.trip_id,
         passengers: passengers.map((p, index) => ({
           passenger_name: p.passenger_name.trim(),
@@ -317,9 +326,16 @@ export default function App() {
           passenger_gender: p.passenger_gender || null,
           lock_token: locks[index].lock_token,
         })),
-      });
+      };
+      if (!localStorage.getItem("access_token")) {
+        payload.guest_email = guestContact.email.trim();
+        payload.guest_mobile_number = guestContact.mobile_number.trim() || null;
+      }
+      const response = await api.post("/bookings", payload);
 
       setBooking(response.data);
+      setGuestAccessToken(response.data.guest_access_token || null);
+      if (response.data.guest_access_token) localStorage.setItem(`gobus_guest_${response.data.booking_reference}`, response.data.guest_access_token);
       setStep("payment");
     } catch (err) {
       showError(err.response?.data?.detail || err.message);
@@ -328,16 +344,21 @@ export default function App() {
     }
   }
 
-  async function payNow() {
+  async function payNow(outcome = "SUCCESS") {
     setBusy(true);
     setError("");
 
     try {
       const response = await api.post(`/payments/mock/${booking.payment_id}`, {
-        outcome: "SUCCESS",
+        outcome,
+        ...(guestAccessToken ? { guest_access_token: guestAccessToken } : {}),
       });
       setPayment(response.data);
-      setStep("confirmed");
+      if (response.data.payment_status === "SUCCESS" && response.data.booking_status === "CONFIRMED") {
+        setStep("confirmed");
+      } else {
+        showError("The demo payment failed. Your booking was not confirmed and the seats have been released.");
+      }
     } catch (err) {
       showError(err.response?.data?.detail || err.message);
     } finally {
@@ -348,8 +369,12 @@ export default function App() {
   async function downloadTicket() {
     setBusy(true);
     try {
-      const response = await api.get(`/bookings/${booking.id}/ticket`, {
+      const ticketPath = guestAccessToken
+        ? `/bookings/guest/${booking.booking_reference}/ticket`
+        : `/bookings/${booking.id}/ticket`;
+      const response = await api.get(ticketPath, {
         responseType: "blob",
+        headers: guestAccessToken ? { "X-Guest-Access-Token": guestAccessToken } : undefined,
       });
       const url = URL.createObjectURL(response.data);
       const link = document.createElement("a");
@@ -358,12 +383,27 @@ export default function App() {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       showError("Ticket download failed. " + (err.response?.data?.detail || ""));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function cancelGuestSegment(segmentId) {
+    if (!window.confirm("Cancel this passenger seat? The refund is simulated and follows the operator policy.")) return;
+    setBusy(true); setError("");
+    try {
+      const response = await api.post(`/cancellations/bookings/${booking.id}/segments/${segmentId}`, {
+        reason: "Customer requested cancellation",
+        ...(guestAccessToken ? { guest_access_token: guestAccessToken } : {}),
+      });
+      setCancelledSegments(current => [...current, segmentId]);
+      setPayment(current => ({ ...current, booking_status: response.data.booking_status }));
+      setBookingNotice("Cancellation recorded. Any refund will be processed as a simulated refund under the operator policy.");
+    } catch (err) { showError(err.response?.data?.detail || err.message); }
+    finally { setBusy(false); }
   }
 
   function backToSearch() {
@@ -374,6 +414,9 @@ export default function App() {
     setSelectedSeats([]);
     setBooking(null);
     setPayment(null);
+    setGuestContact({ email: "", mobile_number: "" });
+    if (booking?.booking_reference) localStorage.removeItem(`gobus_guest_${booking.booking_reference}`);
+    setGuestAccessToken(null);
   }
 
   async function goBack() {
@@ -394,6 +437,7 @@ export default function App() {
 
   const selectedBoarding = stops.find(s => s.trip_stop_id === Number(boarding));
   const selectedDropping = stops.find(s => s.trip_stop_id === Number(dropping));
+  const confirmedBooking = payment?.booking_status === "CONFIRMED";
 
   return (
     <div className="app">
@@ -406,7 +450,7 @@ export default function App() {
           <a href="#results" onClick={backToSearch}>Find Buses</a>
           <a href="#features">Why GoBus</a>
           {user ? (
-            <><span className="signed-in-label">{accountType === "ADMIN" ? "Admin" : accountType === "OPERATOR" ? "Operator" : "My account"}</span>{accountType === "CUSTOMER" && <button className="nav-action" onClick={() => setStep("customer-portal")}><Ticket size={15}/> My bookings</button>}<button className="nav-action" onClick={logout}><LogOut size={15}/> Logout</button></>
+            <><span className="signed-in-label">{accountType === "ADMIN" ? "Admin" : accountType === "OPERATOR" ? "Operator" : "My account"}</span>{accountType === "CUSTOMER" && <><button className="nav-action" onClick={() => setStep("customer-profile")}><User size={15}/> Profile</button><button className="nav-action" onClick={() => setStep("customer-portal")}><Ticket size={15}/> My bookings</button></>}<button className="nav-action" onClick={logout}><LogOut size={15}/> Logout</button></>
           ) : (
             <button className="nav-action" onClick={() => setAuthOpen(true)}><User size={15}/> Login / Register</button>
           )}
@@ -449,6 +493,7 @@ export default function App() {
       <main>
         {step === "portal" && <Portal role={accountType} onLogout={logout}/>}
         {step === "customer-portal" && <CustomerBookings onBack={() => setStep("search")}/>}
+        {step === "customer-profile" && <CustomerProfile onBack={() => setStep("search")}/>}
         {step === "search" && (
           <>
             <section className="hero" id="home">
@@ -474,6 +519,10 @@ export default function App() {
                     <span><CalendarDays size={17}/> JOURNEY DATE</span>
                     <input type="date" value={travelDate} min={minTravelDate} onChange={e => setTravelDate(e.target.value)} required/>
                   </label>
+                  <label className="field passenger-field">
+                    <span><User size={16}/> PASSENGERS</span>
+                    <select value={passengerCount} onChange={event => setPassengerCount(Number(event.target.value))}>{[1, 2, 3, 4, 5, 6].map(count => <option value={count} key={count}>{count} passenger{count > 1 ? "s" : ""}</option>)}</select>
+                  </label>
                   <button className="search-button" disabled={loading}><Search size={19}/>{loading ? "Searching..." : "Search Buses"}</button>
                 </div>
               </form>
@@ -491,10 +540,10 @@ export default function App() {
               {!loading && <div className="bus-list">
                 {results.map(bus => (
                   <article className="bus-card" key={bus.trip_id}>
-                    <div className="bus-operator"><h3>{bus.operator_name}</h3><p>{bus.bus_name} · {bus.bus_type}</p><p>{bus.route_name}</p></div>
+                    <div className="bus-operator"><h3>{bus.operator_name}</h3><p>{bus.bus_name} · {bus.bus_type}</p><p>{bus.route_name}</p>{bus.amenities?.length > 0 && <small className="bus-amenities">{bus.amenities.join(" · ")}</small>}</div>
                     <div className="bus-time"><strong>{new Date(bus.departure_datetime).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</strong><span>{bus.source_city}</span></div>
-                    <div className="bus-time"><strong>{new Date(bus.arrival_datetime).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</strong><span>{bus.destination_city}</span></div>
-                    <div className="bus-price"><strong>₹{Number(bus.fare_amount).toLocaleString("en-IN")}</strong><span>{bus.total_seats} seats</span></div>
+                    <div className="bus-time"><strong>{new Date(bus.arrival_datetime).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</strong><span>{bus.destination_city} · {formatDuration(bus.departure_datetime, bus.arrival_datetime)}</span></div>
+                    <div className="bus-price"><strong>From ₹{Number(bus.fare_amount).toLocaleString("en-IN")}</strong><span>{bus.available_seats ?? bus.total_seats} seats available</span></div>
                     <button className="view-button" disabled={busy} onClick={() => openTrip(bus)}>View seats <ArrowLeftRight size={14}/></button>
                   </article>
                 ))}
@@ -562,7 +611,8 @@ export default function App() {
                 <div className="seat-legend">
                   <span><i className="seat available"/> Available</span>
                   <span><i className="seat chosen"/> Selected</span>
-                  <span><i className="seat unavailable"/> Unavailable</span>
+                  <span><i className="seat locked"/> Temporarily held</span>
+                  <span><i className="seat booked"/> Booked</span>
                 </div>
                 {isSleeper ? (
                   <div className="double-deck-layout">
@@ -598,10 +648,7 @@ export default function App() {
                                         type="button"
                                         disabled={!seat.is_available}
                                         onClick={() => toggleSeat(seat)}
-                                        className={`reference-berth ${
-                                          chosen ? "chosen" :
-                                          seat.is_available ? "available" : "unavailable"
-                                        }`}
+                                        className={`reference-berth ${chosen ? "chosen" : seat.is_available ? "available" : String(seat.availability_status || "BOOKED").toLowerCase()}`}
                                         title={`${seat.seat_number} · ${seat.seat_type}`}
                                       >
                                         <span>{seat.seat_number}</span>
@@ -645,9 +692,7 @@ export default function App() {
                                   type="button"
                                   disabled={!seat.is_available}
                                   onClick={() => toggleSeat(seat)}
-                                  className={`seat seater-chair ${
-                                    chosen ? "chosen" : seat.is_available ? "available" : "unavailable"
-                                  }`}
+                                  className={`seat seater-chair ${chosen ? "chosen" : seat.is_available ? "available" : String(seat.availability_status || "BOOKED").toLowerCase()}`}
                                   title={`${seat.seat_number} · ${seat.seat_type}`}
                                 >
                                   {seat.seat_number}
@@ -669,6 +714,7 @@ export default function App() {
 
             {step === "passengers" && (
               <form className="booking-panel" onSubmit={createBooking}>
+                {!localStorage.getItem("access_token") && <><div className="form-section-heading"><h2>Contact details</h2><p>We’ll use this email to provide your guest ticket and booking access.</p></div><input className="form-input" type="email" autoComplete="email" placeholder="Email address" required value={guestContact.email} onChange={event => setGuestContact({ ...guestContact, email: event.target.value })}/><input className="form-input" type="tel" autoComplete="tel" placeholder="Mobile number (optional)" value={guestContact.mobile_number} onChange={event => setGuestContact({ ...guestContact, mobile_number: event.target.value })}/></>}
                 <h2>Passenger information</h2>
                 {passengers.map((p, i) => (
                   <div className="passenger-card" key={i}>
@@ -694,20 +740,24 @@ export default function App() {
                 <p>Reference: <strong>{booking.booking_reference}</strong></p>
                 <p>Total amount: <strong>₹{Number(booking.total_fare).toLocaleString("en-IN")}</strong></p>
                 <p>Payment ID: {booking.payment_id}</p>
-                <div className="message">Development demo: this button simulates a successful payment. It does not collect real money.</div>
-                <button className="primary-wide" disabled={busy} onClick={payNow}>{busy ? "Processing..." : "Pay with demo payment"}</button>
+                <div className="message">Demo only: no real money is collected. A successful payment confirms your booking; a failed payment releases the seats.</div>
+                {payment?.payment_status === "FAILED" && <button className="secondary-wide" onClick={backToSearch}>Start a new search</button>}
+                {!payment && <><button className="primary-wide" disabled={busy} onClick={() => payNow("SUCCESS")}>{busy ? "Processing..." : "Simulate successful payment"}</button><button className="secondary-wide" disabled={busy} onClick={() => payNow("FAILED")}>Simulate failed payment</button></>}
               </div>
             )}
 
             {step === "confirmed" && booking && (
               <div className="booking-panel confirmation-panel">
                 <CheckCircle className="success-icon" size={52}/>
-                <h2>Your booking is confirmed!</h2>
+                <h2>{confirmedBooking ? "Your booking is confirmed!" : "This booking has been cancelled"}</h2>
                 <p>Booking reference: <strong>{booking.booking_reference}</strong></p>
                 <p>Booking ID: {booking.id}</p>
                 <p>Payment status: <strong>{payment?.payment_status || payment?.payment?.status || "SUCCESS"}</strong></p>
                 <p>Total: <strong>₹{Number(booking.total_fare).toLocaleString("en-IN")}</strong></p>
-                <button className="primary-wide" disabled={busy} onClick={downloadTicket}>{busy ? "Preparing ticket..." : "Download PDF ticket"}</button>
+                {bookingNotice && <div className="portal-alert success">{bookingNotice}</div>}
+                <div className="confirmed-passengers">{booking.passengers?.map((passenger, index) => <div className="customer-segment" key={passenger.id}><span>{passenger.passenger_name} · Seat {selectedSeats[index]?.seat_number} · ₹{Number(passenger.fare_amount).toLocaleString("en-IN")}</span>{cancelledSegments.includes(passenger.segment_id) ? <span className="status-badge cancelled">Cancelled</span> : <button className="portal-danger" disabled={busy} onClick={() => cancelGuestSegment(passenger.segment_id)}>Cancel seat</button>}</div>)}</div>
+                {!localStorage.getItem("access_token") && <p className="hint">Your guest booking is stored in this browser for ticket access. Keep your booking reference and contact the operator if you need more help.</p>}
+                {confirmedBooking && <button className="primary-wide" disabled={busy} onClick={downloadTicket}>{busy ? "Preparing ticket..." : "Download PDF ticket"}</button>}
                 <button className="secondary-wide" onClick={backToSearch}>Search another bus</button>
               </div>
             )}
@@ -728,17 +778,18 @@ function CustomerBookings({ onBack }) {
   const [notice, setNotice] = useState("");
 
   async function load() {
-    setLoading(true); setError("");
     try { const response = await api.get("/bookings/mine"); setBookings(response.data); }
     catch (err) { setError(err.response?.data?.detail || err.message || "Unable to load bookings."); }
     finally { setLoading(false); }
   }
 
+  // Fetch the signed-in customer's bookings when this view opens.
+  // eslint-disable-next-line react/set-state-in-effect
   useEffect(() => { load(); }, []);
 
   async function cancelSegment(bookingId, segmentId) {
     if (!window.confirm("Cancel this passenger's journey segment? Refunds are simulated and follow the operator's cancellation policy.")) return;
-    setBusy(segmentId); setError(""); setNotice("");
+    setBusy(segmentId); setError(""); setNotice(""); setLoading(true);
     try {
       const response = await api.post(`/cancellations/bookings/${bookingId}/segments/${segmentId}`, { reason: "Customer requested cancellation" });
       setNotice(`Cancellation requested. Estimated refund: ₹${Number(response.data.estimated_refund).toLocaleString("en-IN")}.`);
@@ -763,10 +814,44 @@ function CustomerBookings({ onBack }) {
     {error && <div className="message" role="alert">{error}</div>}{notice && <div className="portal-alert success">{notice}</div>}
     {loading ? <div className="empty-state">Loading your bookings…</div> : !bookings.length ? <div className="empty-state"><strong>No bookings yet</strong><p>Your upcoming trips will appear here after you book.</p><button className="view-button" onClick={onBack}>Find a bus</button></div> : <div className="customer-booking-list">{bookings.map(item => <article className="customer-booking-card" key={item.id}>
       <div className="customer-booking-top"><div><span className="eyebrow">BOOKING REFERENCE</span><h2>{item.booking_reference}</h2></div><span className={`status-badge ${String(item.status).toLowerCase()}`}>{item.status}</span></div>
-      <div className="customer-booking-route"><div><small>FROM</small><b>{item.source_city}</b></div><ArrowLeftRight size={16}/><div><small>TO</small><b>{item.destination_city}</b></div><div className="customer-booking-time"><small>DEPARTURE</small><b>{new Date(item.departure_datetime).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</b></div></div>
+      <div className="customer-booking-route"><div><small>FROM</small><b>{item.segments[0]?.boarding_city || item.source_city}</b></div><ArrowLeftRight size={16}/><div><small>TO</small><b>{item.segments[0]?.dropping_city || item.destination_city}</b></div><div className="customer-booking-time"><small>DEPARTURE</small><b>{new Date(item.departure_datetime).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</b></div></div>
       <p className="customer-booking-meta">{item.operator_name} · {item.bus_name} · Total ₹{Number(item.total_fare).toLocaleString("en-IN")}</p>
-      <div className="customer-segments">{item.segments.map(segment => <div className="customer-segment" key={segment.id}><span>{segment.passenger_name} · Seat {segment.seat_number} · {segment.status}</span>{item.status === "CONFIRMED" && segment.status === "CONFIRMED" && <button className="portal-danger" disabled={busy === segment.id} onClick={() => cancelSegment(item.id, segment.id)}>{busy === segment.id ? "Please wait…" : "Cancel seat"}</button>}</div>)}</div>
+      <div className="customer-segments">{item.segments.map(segment => <div className="customer-segment" key={segment.id}><span>{segment.passenger_name} · Seat {segment.seat_number} · {segment.status}{segment.cancellations?.length > 0 && ` · Cancellation ${segment.cancellations[0].status}`}</span>{item.status === "CONFIRMED" && segment.status === "CONFIRMED" && <button className="portal-danger" disabled={busy === segment.id} onClick={() => cancelSegment(item.id, segment.id)}>{busy === segment.id ? "Please wait…" : "Cancel seat"}</button>}</div>)}</div>
+      {item.refunds?.length > 0 && <p className="customer-refund-note">Simulated refund: {item.refunds.map(refund => `${refund.status} · ₹${Number(refund.amount).toLocaleString("en-IN")}`).join("; ")}</p>}
       {item.status === "CONFIRMED" && <button className="secondary-wide" disabled={busy === item.id} onClick={() => download(item.id, item.booking_reference)}>{busy === item.id ? "Preparing ticket…" : "Download ticket"}</button>}
     </article>)}</div>}
+  </section>;
+}
+
+function CustomerProfile({ onBack }) {
+  const [profile, setProfile] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    api.get("/auth/me").then(response => setProfile(response.data))
+      .catch(err => setError(err.response?.data?.detail || "Unable to load profile."))
+      .finally(() => setLoading(false));
+  }, []);
+  async function save(event) {
+    event.preventDefault(); setBusy(true); setError(""); setNotice("");
+    try {
+      const response = await api.patch("/auth/me", profile);
+      setProfile(response.data); setNotice("Profile saved.");
+    } catch (err) { setError(err.response?.data?.detail || "Unable to save profile."); }
+    finally { setBusy(false); }
+  }
+  return <section className="booking-page customer-bookings">
+    <button className="back-button" onClick={onBack}><ArrowLeft size={16}/> Back to search</button>
+    <div className="booking-heading"><span className="eyebrow">YOUR ACCOUNT</span><h1>Profile</h1><p>Manage the contact details on your passenger account.</p></div>
+    {error && <div className="message" role="alert">{error}</div>}{notice && <div className="portal-alert success">{notice}</div>}
+    {loading ? <div className="empty-state">Loading profile…</div> : profile && <form className="booking-panel profile-form" onSubmit={save}>
+      <label className="form-label">First name<input className="form-input" required minLength={1} maxLength={100} value={profile.first_name} onChange={event => setProfile({ ...profile, first_name: event.target.value })}/></label>
+      <label className="form-label">Last name<input className="form-input" required minLength={1} maxLength={100} value={profile.last_name} onChange={event => setProfile({ ...profile, last_name: event.target.value })}/></label>
+      <label className="form-label">Email<input className="form-input" type="email" value={profile.email} disabled/></label>
+      <label className="form-label">Mobile number<input className="form-input" type="tel" maxLength={20} value={profile.mobile_number || ""} onChange={event => setProfile({ ...profile, mobile_number: event.target.value || null })}/></label>
+      <button className="primary-wide" disabled={busy}>{busy ? "Saving…" : "Save profile"}</button>
+    </form>}
   </section>;
 }

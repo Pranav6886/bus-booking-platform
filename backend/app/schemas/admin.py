@@ -1,6 +1,7 @@
 
 from datetime import datetime
 
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -60,3 +61,12 @@ class StopDecisionResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class UserStatusRequest(BaseModel):
+    status: Literal["ACTIVE", "INACTIVE", "BLOCKED"]
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, value):
+        return value.upper() if isinstance(value, str) else value

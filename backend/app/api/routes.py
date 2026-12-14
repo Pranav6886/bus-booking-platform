@@ -26,6 +26,7 @@ from app.services.route_service import (
     update_route_stop,
     create_route_fare,
     list_route_fares,
+    update_route_fare,
 )
 
 router = APIRouter(prefix="/routes", tags=["Route Management"])
@@ -179,5 +180,19 @@ def add_route_fare(
 ):
     try:
         return create_route_fare(db, access["operator_id"], route_id, data)
+    except ValueError as exc:
+        handle_service_error(exc)
+
+
+@router.put("/{route_id}/fares/{fare_id}", response_model=RouteFareResponse)
+def edit_route_fare(
+    route_id: int,
+    fare_id: int,
+    data: RouteFareCreateRequest,
+    access=Depends(require_operator_permission("ROUTE_FARE_MANAGE")),
+    db: Session = Depends(get_db),
+):
+    try:
+        return update_route_fare(db, access["operator_id"], route_id, fare_id, data)
     except ValueError as exc:
         handle_service_error(exc)

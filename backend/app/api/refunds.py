@@ -4,7 +4,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.admin import get_current_admin
+from app.api.admin import require_admin_permission
 from app.db.session import get_db
 from app.models.user import User
 from app.models.refund import Refund
@@ -13,11 +13,22 @@ from app.models.payment import Payment
 router = APIRouter(prefix="/admin/refunds", tags=["Admin Refunds"])
 
 
+@router.get("")
+def list_simulated_refunds(
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(require_admin_permission("REFUND_VIEW")),
+):
+    refunds = db.query(Refund).order_by(Refund.created_at.desc()).limit(100).all()
+    return [{"id": item.id, "payment_id": item.payment_id, "amount": item.amount,
+             "currency": item.currency, "status": item.status, "reason": item.reason,
+             "created_at": item.created_at} for item in refunds]
+
+
 @router.post("/{refund_id}/process")
 def process_simulated_refund(
     refund_id: int,
     db: Session = Depends(get_db),
-    current_admin: User = Depends(get_current_admin),
+    current_admin: User = Depends(require_admin_permission("REFUND_PROCESS")),
 ):
     try:
         refund = (

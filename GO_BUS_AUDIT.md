@@ -85,3 +85,9 @@ The repository is not yet a complete end-to-end multi-operator platform. There a
 ## Working tree context
 
 At audit time, the active task already had uncommitted frontend polish changes from the preceding request. The current continuation also adds the first role-aware portal shell and a customer booking-history endpoint. These changes are part of the same requested stabilization effort and will be reviewed and tested in subsequent phases.
+
+## Stabilization status
+
+The baseline findings above describe the repository before this stabilization work. The current implementation adds customer, operator, and administrator portals; guest booking; customer history/profile; ticketing and cancellation/refund visibility; operator supply management and staff roles; document review; and administrator oversight. The README and `GO_BUS_FINAL_REPORT.md` describe the workflows and local setup.
+
+Verification on 14 December 2026: frontend Vitest (2 tests), lint, and production build passed; backend `unittest` (8 tests) passed; local health endpoints confirmed MySQL connectivity; and role, guest-checkout, and document-permission migrations were applied to the configured local database. Cloud deployment and production-scale concurrency testing were not performed. The final report records current limitations.

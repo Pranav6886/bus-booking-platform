@@ -40,7 +40,9 @@ class TripSearchResult(BaseModel):
     bus_name: str
     bus_type: str
     layout_type: str
+    amenities: list[str] = Field(default_factory=list)
     total_seats: int
+    available_seats: int = 0
     departure_datetime: datetime
     arrival_datetime: datetime
     fare_amount: Decimal
@@ -57,6 +59,7 @@ class SeatAvailabilityItem(BaseModel):
     column_number: int
     is_window: bool
     is_available: bool
+    availability_status: Literal["AVAILABLE", "LOCKED", "BOOKED"] = "AVAILABLE"
 
 
 class SeatAvailabilityResponse(BaseModel):

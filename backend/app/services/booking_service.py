@@ -1,5 +1,7 @@
 
 from datetime import datetime
+import hashlib
+import secrets
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -19,7 +21,7 @@ from app.models.route_fare import RouteFare
 from app.services.trip_service import _segment_sequences
 
 
-def create_booking(db: Session, data, customer_id: int):
+def create_booking(db: Session, data, customer_id: int | None, guest_email: str | None = None, guest_mobile_number: str | None = None):
 
     try:
         now = datetime.utcnow()
@@ -46,6 +48,10 @@ def create_booking(db: Session, data, customer_id: int):
                 status_code=400,
                 detail="At least one passenger is required"
             )
+
+        if customer_id is None and not guest_email:
+            raise HTTPException(422, "Guest checkout requires an email address")
+        guest_access_token = secrets.token_urlsafe(32) if customer_id is None else None
 
         # 2. Validate all seat locks
         validated_locks = []
@@ -158,6 +164,9 @@ def create_booking(db: Session, data, customer_id: int):
         # 6. Create booking
         booking = Booking(
             customer_id=customer_id,
+            guest_email=guest_email if customer_id is None else None,
+            guest_mobile_number=guest_mobile_number if customer_id is None else None,
+            guest_access_token_hash=hashlib.sha256(guest_access_token.encode()).hexdigest() if guest_access_token else None,
             trip_id=data.trip_id,
             booking_reference="BK" + uuid4().hex[:12].upper(),
             status="PENDING",
@@ -231,7 +240,14 @@ def create_booking(db: Session, data, customer_id: int):
             # Convert the temporary seat lock
             lock.status = "CONVERTED"
 
-            created_passengers.append(passenger)
+            created_passengers.append({
+                "id": passenger.id,
+                "segment_id": segment.id,
+                "passenger_name": passenger.passenger_name,
+                "passenger_age": passenger.passenger_age,
+                "passenger_gender": passenger.passenger_gender,
+                "fare_amount": passenger.fare_amount,
+            })
 
         # 8. Create payment record
         payment = Payment(
@@ -258,6 +274,7 @@ def create_booking(db: Session, data, customer_id: int):
             "payment_id": payment.id,
             "payment_status": payment.status,
             "passengers": created_passengers,
+            "guest_access_token": guest_access_token,
         }
 
     except Exception:

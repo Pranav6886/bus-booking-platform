@@ -4,10 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_customer
 from app.core.permissions import require_operator_permission
 from app.db.session import get_db
-from app.models.user import User
 from app.models.trip import Trip
 from app.models.trip_stop import TripStop
 from app.models.route_stop import RouteStop
@@ -67,6 +65,7 @@ def trip_search(
     source_city: str = Query(min_length=2, max_length=100),
     destination_city: str = Query(min_length=2, max_length=100),
     travel_date: date = Query(),
+    passenger_count: int = Query(default=1, ge=1, le=6),
     db: Session = Depends(get_db),
 ):
     if source_city.strip().casefold() == destination_city.strip().casefold():
@@ -75,7 +74,7 @@ def trip_search(
             detail="Source and destination must differ",
         )
 
-    return search_trips(db, source_city, destination_city, travel_date)
+    return search_trips(db, source_city, destination_city, travel_date, passenger_count)
 
 
 @router.get("/trips/{trip_id}/stops")
@@ -156,7 +155,6 @@ def trip_seats(
 def lock_seat(
     data: SeatLockRequest,
     db: Session = Depends(get_db),
-    current_customer: User = Depends(get_current_customer),
 ):
     lock = create_seat_lock(db, data)
 
@@ -173,6 +171,5 @@ def lock_seat(
 def unlock_seat(
     lock_token: str,
     db: Session = Depends(get_db),
-    current_customer: User = Depends(get_current_customer),
 ):
     return release_seat_lock(db, lock_token)

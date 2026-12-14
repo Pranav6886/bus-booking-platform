@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from app.models.user import User
 from app.models.operator import Operator
+from app.models.role import Role
+from app.models.user_roles import user_roles
 from app.schemas.operator import OperatorRegisterRequest
 
 
@@ -72,6 +74,19 @@ def register_operator(
         )
 
         db.add(new_operator)
+        owner_role = db.scalar(select(Role).where(
+            Role.role_name == "OPERATOR_OWNER",
+            Role.scope == "OPERATOR",
+            Role.status == "ACTIVE",
+        ))
+        if owner_role is None:
+            raise RuntimeError("Operator roles are not initialized; run database migrations first")
+        db.execute(user_roles.insert().values(
+            user_id=new_user.id,
+            role_id=owner_role.id,
+            account_type="OPERATOR",
+            scope="OPERATOR",
+        ))
         db.commit()
 
         db.refresh(new_user)

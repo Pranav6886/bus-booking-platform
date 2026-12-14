@@ -13,10 +13,11 @@ from app.api.buses import router as buses_router
 from app.api.routes import router as routes_router
 from app.api.stops import router as stops_router
 from app.api.trips import router as trips_router
-from app.api.bookings import router as bookings_router
+from app.api.bookings import router as bookings_router, operator_router as operator_bookings_router
 from app.api.payments import router as payments_router
 from app.api.cancellations import router as cancellations_router
 from app.api.refunds import router as refunds_router
+from app.api.operator_management import router as operator_management_router
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -44,9 +45,11 @@ app.include_router(routes_router, prefix=settings.API_V1_PREFIX)
 app.include_router(stops_router, prefix=settings.API_V1_PREFIX)
 app.include_router(trips_router, prefix=settings.API_V1_PREFIX)
 app.include_router(bookings_router, prefix=settings.API_V1_PREFIX)
+app.include_router(operator_bookings_router, prefix=settings.API_V1_PREFIX)
 app.include_router(payments_router, prefix=settings.API_V1_PREFIX)
 app.include_router(cancellations_router, prefix=settings.API_V1_PREFIX)
 app.include_router(refunds_router, prefix=settings.API_V1_PREFIX)
+app.include_router(operator_management_router, prefix=settings.API_V1_PREFIX)
 
 
 @app.get("/")

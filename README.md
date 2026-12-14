@@ -1,64 +1,92 @@
 # GoBus — Multi-Operator Bus Booking Platform
 
-GoBus is a bus booking platform that connects passengers with multiple bus operators through a unified booking experience.
+GoBus connects passengers with multiple bus operators through a shared trip search and booking experience.
 
-## Technology Stack
+## Stack
 
 - Frontend: React, Vite, JavaScript
-- Backend: Python, FastAPI
-- Database: MySQL
-- ORM: SQLAlchemy
-- Database migrations: Alembic
+- Backend: Python, FastAPI, SQLAlchemy, Pydantic
+- Database: MySQL with Alembic migrations
 
-## Core Features
+## Local setup
 
-- Multi-operator bus management
-- Centralized bus and trip discovery
-- Operator-specific management and booking visibility
-- Bus seat selection and availability
-- Passenger and booking management
-- Temporary seat locking
-- Demo payment workflow
-- PDF ticket generation
-- Role-based authentication and access
+### 1. Backend environment
 
-## Project Structure
+From the repository root, create and activate a virtual environment, then install the backend requirements:
 
-- backend/ — FastAPI application, models, services, migrations and scripts
-- frontend/ — React application
-- .gitignore — Excludes local files and secrets
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
 
-## Local Development
+Edit `backend/.env` with the local MySQL connection details and a long random `JWT_SECRET_KEY`. Keep `.env` private. Create the configured MySQL database/user before starting the API.
 
-### Backend
+Run database migrations. They add role permissions, backfill memberships for existing operator owners and active administrator accounts, add guest checkout, and restrict document uploads to operator owners:
 
-1. Navigate to the backend directory.
-2. Activate the Python virtual environment.
-3. Install dependencies using requirements.txt.
-4. Configure backend/.env using backend/.env.example as a reference.
-5. Start the API with uvicorn app.main:app --reload.
+```bash
+alembic upgrade head
+```
 
-### Frontend
+Create the first administrator interactively; the script prompts for credentials and does not put a default password in source code:
 
-1. Navigate to the frontend directory.
-2. Install dependencies using npm install.
-3. Start the development server using npm run dev.
+```bash
+python scripts/create_admin.py
+```
 
-## Demo Payment
+Start the backend:
 
-The current payment workflow is for demonstration and testing only. It does not collect real money.
+```bash
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
 
-## Security
+API docs: <http://127.0.0.1:8000/docs>
+Health: <http://127.0.0.1:8000/health>
 
-- Never commit .env files or credentials.
-- Keep database passwords and JWT secrets private.
-- Use strong, unique passwords for demo accounts.
-- Configure production secrets through the hosting provider.
+### 2. Frontend
+
+In a second terminal:
+
+```bash
+cd frontend
+npm install
+cp .env.example .env.local
+npm run dev -- --host 127.0.0.1
+```
+
+The local API URL is configured with `VITE_API_BASE_URL` in `frontend/.env.local`. The default is `http://127.0.0.1:8000/api/v1`.
+
+## Account types
+
+- **Passenger:** Register or book as a guest. Search supports passenger counts and intermediate stops; customers can view history, download tickets, cancel eligible bookings, and see simulated refund status.
+- **Operator:** Apply through the account dialog. An administrator must approve the company before operator login is enabled. Operators can manage buses/seats, routes/stops/fares, trips, staff access, amenities, cancellation rules, schedule settings, and company documents; bookings are scoped to their operator.
+- **Administrator:** Create the first account with `python scripts/create_admin.py`, then sign in through the Admin tab. Administrator actions are checked by backend permissions and include company/user review, platform data, refunds, and document review.
+
+## Checks
+
+From `frontend/`:
+
+```bash
+npm run lint
+npm run test
+npm run build
+```
+
+From `backend/`:
+
+```bash
+.venv/bin/python -m compileall -q app migrations/versions scripts tests
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+The backend workflow tests use a fresh in-memory SQLite database and do not touch the configured MySQL database. Frontend tests use Vitest and jsdom, covering trip-search submission and operator login routing.
+
+## Demo payment and refunds
+
+Payments and refunds are simulated. No real payment details are collected and no real money is moved. The passenger flow offers successful and failed demo payment outcomes; failed payment releases seats.
 
 ## Deployment
 
-The planned frontend deployment uses Vercel. A separately hosted backend and managed MySQL database are required for public testing.
-
-## Project Status
-
-Under active development.
+Cloud deployment is deferred until local setup, migrations, and role-based workflows are verified. The frontend can later be hosted on Vercel; the FastAPI service and MySQL database require separate AWS hosting and environment configuration. Never commit local `.env` files, database passwords, or JWT secrets.

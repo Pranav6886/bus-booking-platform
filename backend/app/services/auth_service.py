@@ -7,6 +7,7 @@ from app.models.user import User
 from app.models.role import Role
 from app.models.operator import Operator
 from app.models.user_roles import user_roles
+from app.models.operator_staff import OperatorStaff
 from app.schemas.auth import CustomerRegisterRequest
 
 
@@ -130,24 +131,44 @@ def authenticate_operator(
 
     normalized_email = email.strip().lower()
 
-    user = db.scalar(
-        select(User)
-        .join(
-            Operator,
-            Operator.primary_owner_id == User.id,
-        )
-        .where(
-            User.email == normalized_email,
-            User.account_type == "OPERATOR",
-            User.status == "ACTIVE",
-            Operator.status == "APPROVED",
-        )
-    )
+    user = db.scalar(select(User).where(
+        User.email == normalized_email,
+        User.account_type == "OPERATOR",
+        User.status == "ACTIVE",
+    ))
 
     if user is None or not user.password_hash:
         return None
 
     if not verify_password(password, user.password_hash):
+        return None
+
+    approved_owner = db.scalar(
+        select(Operator.id)
+        .join(user_roles, user_roles.c.user_id == Operator.primary_owner_id)
+        .join(Role, (Role.id == user_roles.c.role_id) & (Role.scope == user_roles.c.scope))
+        .where(
+            Operator.primary_owner_id == user.id,
+            Operator.status == "APPROVED",
+            user_roles.c.account_type == "OPERATOR",
+            user_roles.c.scope == "OPERATOR",
+            Role.role_name == "OPERATOR_OWNER",
+            Role.status == "ACTIVE",
+        )
+    )
+    approved_staff = db.scalar(
+        select(OperatorStaff.id)
+        .join(Operator, Operator.id == OperatorStaff.operator_id)
+        .join(Role, (Role.id == OperatorStaff.role_id) & (Role.scope == OperatorStaff.scope))
+        .where(
+            OperatorStaff.user_id == user.id,
+            OperatorStaff.status == "ACTIVE",
+            Operator.status == "APPROVED",
+            Role.status == "ACTIVE",
+            Role.scope == "OPERATOR",
+        )
+    )
+    if approved_owner is None and approved_staff is None:
         return None
 
     return user

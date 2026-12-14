@@ -1,5 +1,7 @@
 
 from io import BytesIO
+from datetime import timezone
+from zoneinfo import ZoneInfo
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -25,6 +27,7 @@ from app.models.route_stop import RouteStop
 from app.models.stop import Stop
 from app.models.bus import Bus
 from app.models.operator import Operator
+from app.core.config import settings
 
 
 def generate_ticket_pdf(db, booking_id: int) -> BytesIO:
@@ -84,7 +87,7 @@ def generate_ticket_pdf(db, booking_id: int) -> BytesIO:
 
     story = []
 
-    story.append(Paragraph("BUS BOOKING PLATFORM", title_style))
+    story.append(Paragraph("GoBus", title_style))
     story.append(Paragraph("E-TICKET / BOOKING CONFIRMATION", subtitle_style))
     story.append(Spacer(1, 8 * mm))
     story.append(HRFlowable(width="100%", color=colors.HexColor("#163A70")))
@@ -108,6 +111,15 @@ def generate_ticket_pdf(db, booking_id: int) -> BytesIO:
         ["Bus", bus.bus_name if bus else "Unavailable"],
         ["Bus Registration", bus.registration_number if bus else "Unavailable"],
     ])
+    if trip:
+        local_timezone = ZoneInfo(settings.APP_TIMEZONE)
+        departure_local = trip.departure_datetime.replace(tzinfo=timezone.utc).astimezone(local_timezone)
+        arrival_local = trip.arrival_datetime.replace(tzinfo=timezone.utc).astimezone(local_timezone)
+        booking_data.extend([
+            ["Journey Date", trip.service_date.strftime("%d %b %Y")],
+            ["Departure", departure_local.strftime("%d %b %Y, %I:%M %p")],
+            ["Arrival", arrival_local.strftime("%d %b %Y, %I:%M %p")],
+        ])
 
     booking_table = Table(
         booking_data,
