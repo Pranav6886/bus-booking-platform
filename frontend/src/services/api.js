@@ -1,8 +1,14 @@
 import axios from "axios";
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
-  "http://127.0.0.1:8000/api/v1";
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || (
+  import.meta.env.DEV ? "http://127.0.0.1:8001/api/v1" : undefined
+);
+
+if (!API_BASE_URL) {
+  throw new Error(
+    "VITE_API_BASE_URL must be set for production. Configure it in the deployment environment."
+  );
+}
 
 const api = axios.create({
   baseURL: API_BASE_URL,
